@@ -6,6 +6,7 @@ ses réglages ; les boutons, les réglages et les bilans ne se mélangent jamais
 Le bot, les sessions Telethon, le géocodage et le routage sont remplacés par des faux.
 """
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -299,6 +300,49 @@ async def run() -> bool:
     ok &= check("position ponctuelle : le chauffeur est prévenu", "ponctuelle" in ev.responses[0][0], True)
     ok &= check("position ponctuelle : aucun rappel", a.pos_expiry_task, None)
     ok &= check("position enregistrée", v.load_position(a)["lat"], 48.85)
+
+    print("\n— partage actif mais téléphone immobile : la position ne périme pas")
+    on_edit = HANDLERS["on_bot_location_edit"]
+
+    def age_position(drv, seconds):
+        path = v.pos_path(drv.id)
+        with open(path) as f:
+            pos = json.load(f)
+        pos["ts"] -= seconds
+        if pos.get("until"):
+            pos["until"] -= seconds
+        with open(path, "w") as f:
+            json.dump(pos, f)
+
+    def edit_event(period):
+        ev = Ev(A_ID)
+        ev.message = SimpleNamespace(geo=SimpleNamespace(lat=48.86, long=2.36), reply_to=None,
+                                     media=SimpleNamespace(period=period) if period else None,
+                                     date=None)
+        return ev
+
+    three_days = 3 * 86400
+    await on_location(geo_event(v.LIVE_INDEFINITE))
+    age_position(a, three_days)
+    ok &= check("partage sans fin, 3 jours sans bouger : position gardée",
+                v.load_position(a) is not None, True)
+    await on_location(geo_event(8 * 3600))
+    age_position(a, three_days)
+    ok &= check("partage 8 h terminé depuis longtemps : position périmée",
+                v.load_position(a), None)
+    await on_location(geo_event(v.LIVE_INDEFINITE))
+    await on_edit(edit_event(v.LIVE_INDEFINITE))
+    age_position(a, three_days)
+    ok &= check("mise à jour du partage sans fin : position gardée",
+                v.load_position(a) is not None, True)
+    await on_edit(edit_event(None))                       # le chauffeur arrête le partage
+    age_position(a, three_days)
+    ok &= check("partage arrêté par le chauffeur : position périmée",
+                v.load_position(a), None)
+    await on_location(geo_event(None))
+    age_position(a, three_days)
+    ok &= check("position ponctuelle ancienne : périmée", v.load_position(a), None)
+    await on_location(geo_event(v.LIVE_INDEFINITE))       # remet un partage actif pour la suite
 
     print("\n— inconnu en message privé")
     ev = Ev(777, text="/resume")

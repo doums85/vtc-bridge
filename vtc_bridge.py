@@ -192,21 +192,44 @@ def pos_path(driver_id: int) -> str:
     return os.path.join(STATE_DIR, f"position_{driver_id}.json")
 
 
-def save_position(drv: DriverRT, lat: float, lon: float) -> None:
+def save_position(drv: DriverRT, lat: float, lon: float, until: "float | None" = None) -> None:
+    """Enregistre la dernière position. `until` = instant (epoch) où le partage en direct se
+    termine ; None = pas de partage actif (position ponctuelle ou partage arrêté)."""
     with open(pos_path(drv.id), "w") as f:
-        json.dump({"lat": lat, "lon": lon, "ts": time.time()}, f)
+        json.dump({"lat": lat, "lon": lon, "ts": time.time(), "until": until}, f)
     log.info("%s Position mise à jour : %.5f, %.5f", drv.tag, lat, lon)
 
 
+def live_until(message) -> "float | None":
+    """Fin du partage en direct porté par `message`, None s'il n'y en a pas (position
+    ponctuelle) ou s'il est arrêté. Une édition garde la date d'envoi du message d'origine :
+    début + durée donne la même fin à chaque mise à jour."""
+    media = getattr(message, "media", None)
+    period = getattr(media, "period", None)
+    if not period or getattr(media, "stopped", False):
+        return None
+    date = getattr(message, "date", None)
+    start = date.timestamp() if date else time.time()
+    return start + period
+
+
 def load_position(drv: DriverRT) -> dict | None:
+    """Dernière position connue, ou None si on ne peut plus s'y fier.
+
+    Tant que le partage en direct court, la dernière position reste valable même sans mise à
+    jour : Telegram n'en envoie que quand le téléphone bouge, un chauffeur à l'arrêt se tait.
+    Sans partage actif (ponctuel, arrêté, terminé), la position périme après POSITION_STALE_SECONDS."""
     try:
         with open(pos_path(drv.id)) as f:
             pos = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return None
-    if time.time() - pos["ts"] > POSITION_STALE_SECONDS:
+    now = time.time()
+    if (pos.get("until") or 0) > now:
+        return pos
+    if now - pos["ts"] > POSITION_STALE_SECONDS:
         log.warning("%s Position périmée (%.0fs) — partage-t-il bien sa position en direct ?",
-                    drv.tag, time.time() - pos["ts"])
+                    drv.tag, now - pos["ts"])
         return None
     return pos
 
@@ -1617,7 +1640,8 @@ async def on_feed(drv: DriverRT, event) -> None:
     """Relais Hermès (mode historique, optionnel) : position live + canal retour [SEND ...]."""
     # 1) position en direct : les mises à jour arrivent en éditions de message
     if event.message.geo is not None:
-        save_position(drv, event.message.geo.lat, event.message.geo.long)
+        save_position(drv, event.message.geo.lat, event.message.geo.long,
+                      until=live_until(event.message))
         return
 
     # 2) canal retour : Hermès approuve -> "[SEND -1001234567890] texte de la réponse"
@@ -2343,8 +2367,9 @@ if bot is not None:
         drv = DRIVERS.get(event.sender_id)
         if drv is None or event.message.geo is None:
             return
-        save_position(drv, event.message.geo.lat, event.message.geo.long)
         period = getattr(event.message.media, "period", None)   # durée du partage live (ex. 28800 = 8 h)
+        save_position(drv, event.message.geo.lat, event.message.geo.long,
+                      until=live_until(event.message))
         if period:
             schedule_live_expiry(drv, period)
         # Un NOUVEAU message de position = un partage qui démarre (les mises à jour arrivent
@@ -2375,7 +2400,9 @@ if bot is not None:
         """Mises à jour de la position en direct (arrivent en éditions de message)."""
         drv = DRIVERS.get(event.sender_id)
         if drv is not None and event.message.geo is not None:
-            save_position(drv, event.message.geo.lat, event.message.geo.long)
+            # Une édition sans durée = le chauffeur a arrêté le partage : plus de position « live ».
+            save_position(drv, event.message.geo.lat, event.message.geo.long,
+                          until=live_until(event.message))
 
     @bot.on(events.NewMessage(incoming=True, func=lambda e: e.is_private))
     async def on_command(event):
