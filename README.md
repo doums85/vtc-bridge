@@ -148,10 +148,13 @@ que tu l'arrêtes toi-même : le bot confirme alors « sans limite de durée » 
 plus rien. Sur une version qui n'a pas cette option, le maximum est de huit heures : le bot
 te prévient 15 minutes avant la fin.
 
-Sans position fraîche, les courses immédiates sont ignorées et le journal le dit :
-`Position périmée`. Le seuil se règle avec `POSITION_STALE_SECONDS` (24 h par défaut). Un
-partage sans fin n'envoie une mise à jour que lorsque le téléphone bouge : un chauffeur à
-l'arrêt garde sa dernière position. Les réservations continuent d'être traitées sans position.
+Sans position fiable, les courses immédiates sont ignorées et le journal le dit :
+`Position périmée`. Un partage en direct n'envoie une mise à jour que lorsque le téléphone
+bouge. Tant que le partage court (sa fin est enregistrée avec la position), le pont garde donc
+la dernière position, même après plusieurs jours à l'arrêt. Quand le chauffeur arrête le
+partage, quand sa durée est écoulée, ou pour une position ponctuelle, la position périme
+après `POSITION_STALE_SECONDS` (24 h par défaut). Les réservations avec un rayon réglé
+dépendent aussi de la position.
 
 ## Sécurité
 
